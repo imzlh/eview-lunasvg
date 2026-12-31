@@ -329,6 +329,14 @@ void Element::setAttribute(const std::string& name, const std::string& value)
     }
 }
 
+bool Element::setImage(const Bitmap& bitmap)
+{
+    if(m_node == nullptr || element()->id() != ElementID::Image)
+        return false;
+    static_cast<SVGImageElement*>(element())->setImage(bitmap);
+    return true;
+}
+
 void Element::render(Bitmap& bitmap, const Matrix& matrix) const
 {
     if(m_node == nullptr || bitmap.isNull())
@@ -478,6 +486,21 @@ void Document::render(Bitmap& bitmap, const Matrix& matrix) const
     auto canvas = Canvas::create(bitmap);
     SVGRenderState state(nullptr, nullptr, matrix, SVGRenderMode::Painting, canvas);
     rootElement(true)->render(state);
+}
+
+bool Document::render(Bitmap& bitmap, const Matrix& matrix, uint64_t maxSurfaceBytes, uint32_t maxDimension) const
+{
+    if(bitmap.isNull() || maxDimension == 0)
+        return false;
+    SurfaceBudget budget(maxSurfaceBytes, maxDimension);
+    try {
+        render(bitmap, matrix);
+        if(SurfaceBudget::dashLimitExceeded())
+            throw SurfaceLimitExceeded{};
+        return true;
+    } catch(const SurfaceLimitExceeded&) {
+        return false;
+    }
 }
 
 Bitmap Document::renderToBitmap(int width, int height, uint32_t backgroundColor) const

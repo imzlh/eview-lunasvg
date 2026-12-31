@@ -3,6 +3,41 @@
 
 #include <assert.h>
 
+static _Thread_local unsigned long long dash_budget_remaining;
+static _Thread_local bool dash_budget_active;
+static _Thread_local bool dash_budget_failed;
+
+void plutovg_dash_budget_begin(unsigned long long steps)
+{
+    dash_budget_remaining = steps;
+    dash_budget_active = true;
+    dash_budget_failed = false;
+}
+
+void plutovg_dash_budget_end(void)
+{
+    dash_budget_active = false;
+    dash_budget_remaining = 0;
+    dash_budget_failed = false;
+}
+
+static bool plutovg_dash_budget_consume(void)
+{
+    if(!dash_budget_active)
+        return true;
+    if(dash_budget_remaining == 0) {
+        dash_budget_failed = true;
+        return false;
+    }
+    --dash_budget_remaining;
+    return true;
+}
+
+bool plutovg_dash_budget_exceeded(void)
+{
+    return dash_budget_failed;
+}
+
 void plutovg_path_iterator_init(plutovg_path_iterator_t* it, const plutovg_path_t* path)
 {
     it->elements = path->elements.data;
@@ -536,6 +571,8 @@ typedef struct {
 static void dash_traverse_func(void* closure, plutovg_path_command_t command, const plutovg_point_t* points, int npoints)
 {
     dasher_t* dasher = (dasher_t*)(closure);
+    if(dash_budget_failed)
+        return;
     if(command == PLUTOVG_PATH_COMMAND_MOVE_TO) {
         if(dasher->start_toggle)
             dasher->traverse_func(dasher->closure, PLUTOVG_PATH_COMMAND_MOVE_TO, points, npoints);
@@ -554,6 +591,8 @@ static void dash_traverse_func(void* closure, plutovg_path_command_t command, co
     float dist0 = sqrtf(dx*dx + dy*dy);
     float dist1 = 0.f;
     while(dist0 - dist1 > dasher->dashes[dasher->index % dasher->ndashes] - dasher->phase) {
+        if(!plutovg_dash_budget_consume())
+            return;
         dist1 += dasher->dashes[dasher->index % dasher->ndashes] - dasher->phase;
         float a = dist1 / dist0;
         plutovg_point_t p = { p0.x + a * dx, p0.y + a * dy };
@@ -597,6 +636,8 @@ void plutovg_path_traverse_dashed(const plutovg_path_t* path, float offset, cons
     dasher.start_index = 0;
     dasher.start_toggle = true;
     while(dasher.start_phase > 0.f && dasher.start_phase >= dasher.dashes[dasher.start_index % dasher.ndashes]) {
+        if(!plutovg_dash_budget_consume())
+            return;
         dasher.start_phase -= dashes[dasher.start_index % dasher.ndashes];
         dasher.start_toggle = !dasher.start_toggle;
         dasher.start_index++;

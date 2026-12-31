@@ -3,8 +3,57 @@
 
 #include <cfloat>
 #include <cmath>
+#include <limits>
+#include <new>
+
+extern "C" void plutovg_dash_budget_begin(unsigned long long steps);
+extern "C" void plutovg_dash_budget_end();
+extern "C" bool plutovg_dash_budget_exceeded();
 
 namespace lunasvg {
+
+namespace {
+thread_local SurfaceBudget* surfaceBudget = nullptr;
+constexpr unsigned long long dash_step_limit = 1ull << 20;
+}
+
+SurfaceBudget::SurfaceBudget(uint64_t bytes, uint32_t dimension)
+    : m_previous(surfaceBudget), m_remaining(bytes), m_dimension(dimension)
+{
+    if(m_previous == nullptr)
+        plutovg_dash_budget_begin(dash_step_limit);
+    surfaceBudget = this;
+}
+
+SurfaceBudget::~SurfaceBudget()
+{
+    surfaceBudget = m_previous;
+    if(m_previous == nullptr)
+        plutovg_dash_budget_end();
+}
+
+bool SurfaceBudget::active()
+{
+    return surfaceBudget != nullptr;
+}
+
+bool SurfaceBudget::dashLimitExceeded()
+{
+    return plutovg_dash_budget_exceeded();
+}
+
+void SurfaceBudget::reserve(int width, int height)
+{
+    if(width <= 0 || height <= 0) throw SurfaceLimitExceeded{};
+    const auto bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4;
+    for(auto budget = surfaceBudget; budget; budget = budget->m_previous) {
+        if(static_cast<uint32_t>(width) > budget->m_dimension ||
+           static_cast<uint32_t>(height) > budget->m_dimension || bytes > budget->m_remaining)
+            throw SurfaceLimitExceeded{};
+    }
+    for(auto budget = surfaceBudget; budget; budget = budget->m_previous)
+        budget->m_remaining -= bytes;
+}
 
 const Color Color::Black(0xFF000000);
 const Color Color::White(0xFFFFFFFF);
@@ -501,13 +550,32 @@ std::shared_ptr<Canvas> Canvas::create(const Bitmap& bitmap)
 std::shared_ptr<Canvas> Canvas::create(float x, float y, float width, float height)
 {
     constexpr int kMaxSize = 1 << 15;
-    if(width <= 0 || height <= 0 || width >= kMaxSize || height >= kMaxSize)
+    const auto fallback = [] {
+        SurfaceBudget::reserve(1, 1);
         return std::shared_ptr<Canvas>(new Canvas(0, 0, 1, 1));
-    auto l = static_cast<int>(std::floor(x));
-    auto t = static_cast<int>(std::floor(y));
-    auto r = static_cast<int>(std::ceil(x + width));
-    auto b = static_cast<int>(std::ceil(y + height));
-    return std::shared_ptr<Canvas>(new Canvas(l, t, r - l, b - t));
+    };
+    const auto reject = [&] {
+        if(SurfaceBudget::active()) throw SurfaceLimitExceeded{};
+        return fallback();
+    };
+    if(!std::isfinite(x) || !std::isfinite(y) ||
+       !std::isfinite(width) || !std::isfinite(height)) return reject();
+    if(width <= 0 || height <= 0) return fallback();
+    if(width >= kMaxSize || height >= kMaxSize) return reject();
+    const auto left = std::floor(static_cast<double>(x));
+    const auto top = std::floor(static_cast<double>(y));
+    const auto right = std::ceil(static_cast<double>(x) + width);
+    const auto bottom = std::ceil(static_cast<double>(y) + height);
+    const auto inRange = [](double value) {
+        return value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max();
+    };
+    if(!inRange(left) || !inRange(top) || !inRange(right) || !inRange(bottom) ||
+       right - left >= kMaxSize || bottom - top >= kMaxSize) return reject();
+    const auto columns = static_cast<int>(right - left);
+    const auto rows = static_cast<int>(bottom - top);
+    if(columns <= 0 || rows <= 0) return fallback();
+    SurfaceBudget::reserve(columns, rows);
+    return std::shared_ptr<Canvas>(new Canvas(static_cast<int>(left), static_cast<int>(top), columns, rows));
 }
 
 std::shared_ptr<Canvas> Canvas::create(const Rect& extents)
@@ -681,18 +749,30 @@ Canvas::~Canvas()
 
 Canvas::Canvas(const Bitmap& bitmap)
     : m_surface(plutovg_surface_reference(bitmap.surface()))
-    , m_canvas(plutovg_canvas_create(m_surface))
+    , m_canvas(nullptr)
     , m_translation({1, 0, 0, 1, 0, 0})
     , m_x(0), m_y(0)
 {
+    if(m_surface == nullptr) throw std::bad_alloc{};
+    m_canvas = plutovg_canvas_create(m_surface);
+    if(m_canvas == nullptr) {
+        plutovg_surface_destroy(m_surface);
+        throw std::bad_alloc{};
+    }
 }
 
 Canvas::Canvas(int x, int y, int width, int height)
     : m_surface(plutovg_surface_create(width, height))
-    , m_canvas(plutovg_canvas_create(m_surface))
+    , m_canvas(nullptr)
     , m_translation({1, 0, 0, 1, -static_cast<float>(x), -static_cast<float>(y)})
     , m_x(x), m_y(y)
 {
+    if(m_surface == nullptr) throw std::bad_alloc{};
+    m_canvas = plutovg_canvas_create(m_surface);
+    if(m_canvas == nullptr) {
+        plutovg_surface_destroy(m_surface);
+        throw std::bad_alloc{};
+    }
 }
 
 } // namespace lunasvg

@@ -862,6 +862,12 @@ SVGImageElement::SVGImageElement(Document* document)
     addProperty(m_preserveAspectRatio);
 }
 
+void SVGImageElement::setImage(const Bitmap& bitmap)
+{
+    m_image = bitmap;
+    rootElement()->setNeedsLayout();
+}
+
 Rect SVGImageElement::fillBoundingBox() const
 {
     LengthContext lengthContext(this);
@@ -899,6 +905,10 @@ void SVGImageElement::render(SVGRenderState& state) const
 
 static Bitmap loadImageResource(const std::string& href)
 {
+#ifdef LUNASVG_DISABLE_EXTERNAL_RESOURCES
+    (void)href;
+    return Bitmap();
+#else
     if(href.compare(0, 5, "data:") == 0) {
         std::string_view input(href);
         auto index = input.find(',', 5);
@@ -908,9 +918,6 @@ static Bitmap loadImageResource(const std::string& href)
         return plutovg_surface_load_from_image_base64(input.data(), input.length());
     }
 
-#ifdef LUNASVG_DISABLE_EXTERNAL_RESOURCES
-    return Bitmap();
-#else
     return plutovg_surface_load_from_image_file(href.data());
 #endif
 }

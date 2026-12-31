@@ -599,6 +599,8 @@ public:
      */
     void setAttribute(const std::string& name, const std::string& value);
 
+    bool setImage(const Bitmap& bitmap);
+
     /**
      * @brief Renders the element onto a bitmap using a transformation matrix.
      * @param bitmap The bitmap to render onto.
@@ -733,6 +735,8 @@ public:
      * @brief Forces an immediate layout update.
      */
     void forceLayout();
+
+    bool render(Bitmap& bitmap, const Matrix& matrix, uint64_t maxSurfaceBytes, uint32_t maxDimension) const;
 
     /**
      * @brief Renders the document onto a bitmap using a transformation matrix.

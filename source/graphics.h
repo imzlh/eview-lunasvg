@@ -508,6 +508,25 @@ using GradientStops = std::vector<GradientStop>;
 
 class Bitmap;
 
+class SurfaceLimitExceeded final {};
+
+class SurfaceBudget final {
+public:
+    SurfaceBudget(uint64_t bytes, uint32_t dimension);
+    ~SurfaceBudget();
+    SurfaceBudget(const SurfaceBudget&) = delete;
+    SurfaceBudget& operator=(const SurfaceBudget&) = delete;
+
+    static bool active();
+    static bool dashLimitExceeded();
+    static void reserve(int width, int height);
+
+private:
+    SurfaceBudget* m_previous;
+    uint64_t m_remaining;
+    uint32_t m_dimension;
+};
+
 class Canvas {
 public:
     static std::shared_ptr<Canvas> create(const Bitmap& bitmap);

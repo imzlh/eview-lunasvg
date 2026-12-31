@@ -390,6 +390,7 @@ public:
     const SVGLength& height() const { return m_height; }
     const SVGPreserveAspectRatio& preserveAspectRatio() const { return m_preserveAspectRatio; }
     const Bitmap& image() const { return m_image; }
+    void setImage(const Bitmap& bitmap);
 
     Rect fillBoundingBox() const final;
     Rect strokeBoundingBox() const final;
